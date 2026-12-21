@@ -17,6 +17,7 @@ import (
 	"github.com/tetedu/tuitio-backend/internal/config"
 	"github.com/tetedu/tuitio-backend/internal/indexer"
 	"github.com/tetedu/tuitio-backend/internal/log"
+	"github.com/tetedu/tuitio-backend/internal/notify"
 	"github.com/tetedu/tuitio-backend/internal/reconcile"
 	"github.com/tetedu/tuitio-backend/internal/rpc"
 	"github.com/tetedu/tuitio-backend/internal/store"
@@ -97,6 +98,10 @@ func main() {
 	}()
 
 	go ix.Run(ctx)
+
+	// Deliver queued subscription notifications to webhook subscribers. SSE
+	// notifications are delivered by GET /api/subscriptions/stream.
+	go notify.NewDispatcher(st).Run(ctx)
 
 	srv := &http.Server{
 		Addr: net.JoinHostPort(cfg.Host, cfg.Port),

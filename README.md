@@ -41,6 +41,10 @@ them into a Postgres read model the frontend can query.
 | `GET /api/grants/{id}/terms` | every term, defaulting to `pending` like the contract |
 | `GET /api/activity?limit=&cursor=` | raw event audit feed, keyset-paginated on `(ledger, seen_at)` |
 | `GET /api/activity/stream` | Server-Sent Events stream of live activity (text/event-stream) |
+| `GET /api/subscriptions?address=` | list subscriptions, optionally filtered by subscriber address |
+| `POST /api/subscriptions` | subscribe an address to updates on one grant or one institution (`webhook` or `sse`) |
+| `DELETE /api/subscriptions/{id}` | unsubscribe (deletes the subscription and its queued notifications) |
+| `GET /api/subscriptions/stream?address=` | Server-Sent Events stream of queued notifications for a subscriber (text/event-stream) |
 | `GET /api/stats` | protocol counters |
 | `GET /api/indexer` | indexing progress, lag, skipped history, last reconciliation |
 | `GET /openapi.json` | OpenAPI 3.1 description of every route above; a drift test keeps it in sync |
@@ -62,6 +66,40 @@ the API stays fast as the index grows:
   for institutions; `grant_id DESC` for grants; `ledger DESC, seen_at DESC` for
   activity), and the cursor encodes the last row's sort keys, so pages never
   skip or duplicate rows as the underlying data changes.
+
+### Subscriptions and notifications
+
+Any address can subscribe to updates on specific grants or institutions. An
+indexed event that matches a subscription queues a notification in the same
+transaction that applies the event, so a replay cannot enqueue duplicates.
+
+```bash
+# Subscribe to a webhook for grant 0
+curl -s -X POST localhost:8080/api/subscriptions \
+  -H 'Content-Type: application/json' \
+  -d '{"address":"GWATCHER","target_type":"grant","target_id":"0","channel":"webhook","webhook_url":"https://example.com/hook"}'
+
+# Subscribe to the SSE stream for institution GSCHOOL
+curl -s -X POST localhost:8080/api/subscriptions \
+  -H 'Content-Type: application/json' \
+  -d '{"address":"GWATCHER","target_type":"institution","target_id":"GSCHOOL","channel":"sse"}'
+
+curl -s 'localhost:8080/api/subscriptions?address=GWATCHER'   # list
+curl -s -X DELETE localhost:8080/api/subscriptions/1          # unsubscribe
+curl -N 'localhost:8080/api/subscriptions/stream?address=GWATCHER'  # SSE delivery
+```
+
+- `target_type` is `grant` (with a numeric `target_id`) or `institution` (with
+  the institution's Stellar address). The target must already exist in the
+  read model, or the request returns `404`.
+- `channel` is `webhook` (requires an absolute `http`/`https` `webhook_url`) or
+  `sse` (delivered on the subscriber's stream).
+- Repeating an identical subscription is idempotent: it returns `200` with the
+  existing row instead of creating a duplicate (`201` on first creation).
+- The webhook dispatcher retries failed deliveries up to 3 attempts in total,
+  then marks the notification `failed`. SSE notifications are marked
+  `delivered` once written to the subscriber's stream.
+- `POST` and `DELETE` are allowed in CORS when `ALLOWED_ORIGINS` is set.
 
 ## Verify in 3 minutes
 
